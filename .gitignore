@@ -11,3 +11,8 @@ wheels/
 
 # Model checkpoints
 checkpoints/
+
+# experiment outputs: keep the small CSV/JSON logs, not the weights
+runs/**/checkpoints/
+runs/smoke/
+runs/**/stdout.log

@@ -40,9 +40,19 @@ class BaseAgent(ABC):
     @abstractmethod
     def checkpoint_modules(self) -> dict: ...
 
-    # extra values the trainer prints at the end of each episode
+    # extra values the trainer logs at the end of each episode (e.g. epsilon,
+    # mean loss since the last call). Must return the same keys every call
+    # (NaN when a value isn't available yet) so the CSV columns stay fixed.
     def log_stats(self) -> dict:
         return {}
+
+    # number of trainable parameters, recorded in summary.json for the report
+    def num_parameters(self) -> int:
+        return sum(
+            p.numel()
+            for module in self.checkpoint_modules().values()
+            for p in module.parameters()
+        )
 
     # algo name + config go in alongside the weights, so play.py can rebuild
     # the right agent from a checkpoint file alone
@@ -63,3 +73,28 @@ class BaseAgent(ABC):
             )
         for key, module in self.checkpoint_modules().items():
             module.load_state_dict(checkpoint["modules"][key])
+
+
+# accumulates scalar training statistics between two log_stats() calls and
+# returns their means (NaN for a key with no values since the last call)
+class StatsAccumulator:
+    def __init__(self, keys):
+        self.keys = list(keys)
+        self.reset()
+
+    def reset(self):
+        self.sums = {k: 0.0 for k in self.keys}
+        self.counts = {k: 0 for k in self.keys}
+
+    def add(self, **values):
+        for k, v in values.items():
+            self.sums[k] += float(v)
+            self.counts[k] += 1
+
+    def pop_means(self):
+        means = {
+            k: (self.sums[k] / self.counts[k] if self.counts[k] else float("nan"))
+            for k in self.keys
+        }
+        self.reset()
+        return means

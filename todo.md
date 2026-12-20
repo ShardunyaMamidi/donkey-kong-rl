@@ -32,21 +32,43 @@ this tracks the steps to move from table lookups to a neural network.
       buffer warm-up period
 - [x] **11. Pick deep learning framework** - PyTorch or TensorFlow (numpy
       alone can't do backprop through a CNN)
-- [ ] **12. Rework plotting/postprocessing** - drop the Q-table heatmap
-      (no discrete state grid anymore); use reward-per-episode curves, loss
-      curves, and/or rendered gameplay video instead
+- [x] **12. Rework plotting/postprocessing** - trainer logs train/eval CSVs
+      per run; `plot_results.py` makes learning curves, final-performance,
+      diagnostics and throughput figures + results tables; `visualize.py`
+      makes preprocessing, gameplay strip/video and action-distribution figures
 
 ## Multi-algorithm restructure
 
 - [x] **13. Factory architecture** - `BaseAgent` interface + `factory.py`
       registry + shared `trainer.py` loop; per-algorithm config dataclasses;
       shared `NatureCNN` encoder; DQN ported onto it with no behavior change
-- [ ] **14. DQN variants as `DQNConfig` flags** - Double DQN, Dueling head,
-      prioritized experience replay
-- [ ] **15. PPO** - `PPOAgent(BaseAgent)`, actor-critic head on `NatureCNN`,
-      rollout buffer + GAE (likely wants vectorized envs)
+- [x] **14. DQN variants as `DQNConfig` flags** - `double`, `dueling`,
+      `prioritized` (proportional PER with a sum tree); presets in
+      `factory.VARIANTS`
+- [x] **15. PPO** - `PPOAgent(BaseAgent)`, actor-critic head on `NatureCNN`,
+      rollout buffer + GAE; single env (rollout of 1024 consecutive steps)
+      to fit the shared trainer, no vectorized envs yet
+
+## Experiments / report
+
+- [x] **16. Experiment runner** - `experiments.py` runs variant x seed grids
+      in parallel, resumable; random-policy baseline included
+- [ ] **17. Main comparison sweep** - 7 variants x 3 seeds x 200k agent steps
+      (800k frames), CPU, `runs/main` -> `results/`
+- [ ] **18. Report** - ~20-page research-paper-style write-up of the above
+
+## Ideas not done yet
+
+- vectorized envs for PPO; episodic-life termination; n-step returns /
+  distributional heads (full Rainbow); longer (10M+ frame) GPU runs;
+  hyperparameter sweeps
 
 ## Notes / Decisions
 
-- (log framework choice, hyperparameter values, and any deviations here as
-  they're decided)
+- Framework: PyTorch. Budget is measured in agent steps (1 step = 4 frames)
+  so all algorithms get the same amount of interaction.
+- Bug fixed while starting the experiments: `ALE/DonkeyKong-v5` already
+  skips 4 frames internally, so with our `FrameSkip(4)` the agent acted only
+  every 16 frames. `make_env` now passes `frameskip=1`.
+- DQN now trains every 4 agent steps (`train_freq=4`, as in Nature DQN) and
+  bootstraps through time-limit truncations (only `terminated` is "done").
