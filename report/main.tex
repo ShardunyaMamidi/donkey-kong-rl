@@ -1,0 +1,172 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[sfdefault]{noto}
+\usepackage{amsmath,amssymb}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[hidelinks,colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+
+\captionsetup{font=small,labelfont=small}
+\setlist{itemsep=2pt,topsep=4pt}
+\graphicspath{{../results/figures/}{../results/rollouts/}}
+\setlength{\parskip}{0pt}
+
+\title{\textbf{Deep Reinforcement Learning for Atari Donkey Kong:\\ A Controlled Comparison of DQN Variants and PPO\\ under a Limited Compute Budget}}
+\author{Shardunya Mamidi\\ \small Student ID: 26WUO106013}
+\date{}
+
+\begin{document}
+\maketitle
+
+%%ABSTRACT%%
+
+\section{Introduction}
+
+Reinforcement learning (RL) studies agents that learn to act by trial and error, maximising a cumulative reward signal~\cite{sutton2018}. Tabular methods such as Q-learning~\cite{watkins1992} store one value per state--action pair and work well on small problems such as the FrozenLake grid world, the starting point of this project. They do not scale to video games, where each state is an image and almost no screen is ever seen twice. Deep Q-Networks (DQN)~\cite{mnih2013,mnih2015} removed this barrier by approximating the action-value function with a convolutional neural network trained from raw pixels, reaching human-level play on many Atari 2600 games through the Arcade Learning Environment (ALE)~\cite{bellemare2013}.
+
+Since then, a large family of improvements has been proposed. Double DQN~\cite{vanhasselt2016} reduces the over-estimation bias of the max operator, the dueling architecture~\cite{wang2016} separates state value from action advantages, and prioritized experience replay (PER)~\cite{schaul2016} replays surprising transitions more often; Rainbow~\cite{hessel2018} shows that these components are complementary at large scale. In parallel, policy-gradient methods, most prominently Proximal Policy Optimization (PPO)~\cite{schulman2017}, have become the default on-policy alternative. These improvements are almost always reported at 10--200 million frames on GPU clusters, and on the standard 57-game suite. Much less is known about how they behave at the scale available to a student with a laptop-class CPU, and on games outside the standard suite.
+
+Donkey Kong is a particularly demanding test case. The player must climb ladders while jumping over rolling barrels; points are awarded mainly for jumping a barrel (100 points) and for reaching the top, so rewards are sparse and depend on precisely timed actions. A single mistimed jump costs a life. Donkey Kong is also not part of the 57-game Atari benchmark used in most papers~\cite{mnih2015,badia2020}, so there are few published reference results.
+
+\subsection{Research Question and Hypothesis}
+
+This study addresses the question: \emph{Under a small, fixed interaction budget and CPU-only compute, do the standard DQN improvements (Double, Dueling, PER) or PPO learn Donkey Kong better than vanilla DQN and a random policy?} We hypothesise that (H1) all learning agents improve over a random policy within the budget, and (H2) the improvements, especially their combination, learn faster than vanilla DQN, as reported at large scale~\cite{hessel2018}.
+
+\subsection{Contributions}
+
+The main contributions of this work are:
+\begin{itemize}
+  \item A modular, tested PyTorch~\cite{paszke2019} framework in which DQN, its variants and PPO share one environment pipeline, one training loop and one evaluation protocol, so differences can be attributed to the algorithm alone.
+  \item The identification and correction of a silent preprocessing error (double frame skipping) that made the agent act only every 16 frames.
+  \item A controlled comparison of seven agents (random, DQN, Double, Dueling, PER, their combination, and PPO) over three seeds each at 200{,}000 agent steps (800{,}000 frames), with learning curves, final scores, training diagnostics, compute cost and statistical tests.
+  \item An honest analysis of what can and cannot be concluded at this scale, following recommendations on reliable evaluation in deep RL~\cite{henderson2018,agarwal2021}.
+\end{itemize}
+
+\section{Background and Related Work}
+
+\subsection{From Tabular Q-learning to Deep Q-Networks}
+
+An RL problem is modelled as a Markov decision process with states $s$, actions $a$, rewards $r$ and discount factor $\gamma\in[0,1)$. The optimal action-value function satisfies the Bellman equation $Q^*(s,a)=\mathbb{E}\left[r+\gamma\max_{a'}Q^*(s',a')\right]$. Tabular Q-learning~\cite{watkins1992} moves a table entry towards this target after every step. DQN~\cite{mnih2015} replaces the table with a network $Q_\theta$ and minimises the temporal-difference (TD) loss
+\begin{equation}
+  \mathcal{L}(\theta)=\mathbb{E}_{(s,a,r,s')\sim\mathcal{D}}\Big[\ell\big(r+\gamma(1-d)\max_{a'}Q_{\bar\theta}(s',a')-Q_\theta(s,a)\big)\Big],
+\end{equation}
+where $\ell$ is the Huber loss, $d$ marks terminal transitions, $\mathcal{D}$ is a replay buffer of past transitions that breaks the correlation between consecutive samples, and $\bar\theta$ are the parameters of a \emph{target network}, a periodically synchronised copy that stabilises the regression target. Exploration uses an $\varepsilon$-greedy policy whose $\varepsilon$ decays during training.
+
+\subsection{Improvements to DQN}
+
+Table~\ref{tab:variants} summarises the three DQN extensions evaluated here.
+
+\textbf{Double DQN}~\cite{vanhasselt2016}: because the same noisy estimates are used to select and to evaluate the maximising action, $\max_{a'}Q$ is biased upwards. Double DQN selects the action with the online network and evaluates it with the target network: $y=r+\gamma Q_{\bar\theta}(s',\arg\max_{a'}Q_\theta(s',a'))$.
+
+\textbf{Dueling networks}~\cite{wang2016} split the head into a state-value stream $V(s)$ and an advantage stream $A(s,a)$, combined as $Q(s,a)=V(s)+A(s,a)-\frac{1}{|\mathcal{A}|}\sum_{a'}A(s,a')$. This lets the network learn how good a state is without learning the effect of every action in it, which helps in games where most actions are irrelevant most of the time.
+
+\textbf{Prioritized experience replay}~\cite{schaul2016} samples transition $i$ with probability $P(i)\propto p_i^\alpha$, where $p_i=|\delta_i|+\epsilon$ is its latest absolute TD error, and corrects the resulting bias with importance-sampling weights $w_i=(N\cdot P(i))^{-\beta}$, with $\beta$ annealed towards 1.
+
+\begin{table}[t]
+\centering
+\caption{The three DQN extensions compared in this study.}
+\label{tab:variants}
+\small
+\begin{tabular}{p{2.3cm}p{4.4cm}p{3.6cm}p{3.6cm}}
+\toprule
+\textbf{Extension} & \textbf{Problem addressed} & \textbf{Change} & \textbf{Extra cost} \\
+\midrule
+Double DQN & Over-estimation of $Q$ by the max operator & Decouple action selection (online) and evaluation (target) & One extra forward pass \\
+Dueling & Inefficient learning of state value & Separate $V$ and $A$ streams & Second 512-unit stream (+95\% parameters) \\
+PER & Uniform replay wastes updates on easy transitions & Sample by TD error, correct with IS weights & Sum-tree bookkeeping \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Policy Optimisation and PPO}
+
+Policy-gradient methods learn a stochastic policy $\pi_\phi(a|s)$ directly. PPO~\cite{schulman2017} collects a rollout with the current policy, estimates advantages $\hat A_t$ with generalised advantage estimation (GAE)~\cite{schulman2016gae}, and then performs several epochs of minibatch updates on the clipped surrogate objective
+\begin{equation}
+  L^{\text{CLIP}}(\phi)=\mathbb{E}_t\Big[\min\big(\rho_t\hat A_t,\ \operatorname{clip}(\rho_t,1-\epsilon,1+\epsilon)\hat A_t\big)\Big],\qquad \rho_t=\frac{\pi_\phi(a_t|s_t)}{\pi_{\phi_\text{old}}(a_t|s_t)},
+\end{equation}
+together with a value-function loss and an entropy bonus. Being on-policy, PPO discards data after each update but is cheap per step and is often the more robust choice; its performance is known to depend on many implementation details~\cite{huang2022}.
+
+\subsection{Evaluation Practice in Atari RL}
+
+Machado et al.~\cite{machado2018} showed that deterministic emulation lets agents memorise action sequences, and recommended \emph{sticky actions} (each frame repeats the previous action with probability 0.25), now the default in ALE v5. Henderson et al.~\cite{henderson2018} and Agarwal et al.~\cite{agarwal2021} showed that results with few seeds are highly variable and that point estimates without uncertainty are misleading. Low-budget Atari benchmarks such as Atari~100k~\cite{kaiser2020} show that most model-free agents remain far from their asymptotic performance after 400k frames, which sets realistic expectations for our 800k-frame budget.
+
+\section{Methodology}
+
+\subsection{Environment and Preprocessing}
+
+We use \texttt{ALE/DonkeyKong-v5} through Gymnasium~\cite{towers2024} with 18 discrete actions, sticky actions ($p=0.25$), and grayscale observations produced by ALE. An episode ends at game over. The observation pipeline (Figure~\ref{fig:preproc}) follows Mnih et al.~\cite{mnih2015}: (1) \emph{frame skip}: each agent action is repeated for 4 emulator frames, the rewards are summed, and the pixel-wise maximum of the last two frames is returned to remove sprite flicker; (2) \emph{reward clipping} of the summed reward to $\{-1,0,+1\}$; (3) resizing from $210\times160$ to $84\times84$ with area interpolation; (4) \emph{frame stacking} of the last 4 frames into a $4\times84\times84$ \texttt{uint8} tensor that conveys motion. Pixel normalisation to $[0,1]$ happens inside the network. Agents are trained on the clipped reward, but all reported \emph{scores} are raw game points, which the clipping wrapper preserves.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{preprocessing.pdf}
+  \caption{Observation pipeline. (a) Raw RGB frame; (b) grayscale frame from ALE; (c) the agent's input: four stacked $84\times84$ frames, each the maximum of the last two of four skipped emulator frames.}
+  \label{fig:preproc}
+\end{figure}
+
+\paragraph{A silent double frame skip.} While preparing the experiments we found that \texttt{ALE/DonkeyKong-v5} already skips 4 frames internally by default. Combined with our own wrapper, the agent therefore acted only every 16 frames (about 0.27\,s of game time), and the anti-flicker maximum compared frames 4 apart rather than consecutive frames. Nothing crashed and training still ran, so the error was only visible by inspecting the environment specification. For a game that depends on timing jumps precisely, this is a large handicap. All experiments in this report disable the internal skip (\texttt{frameskip=1}), so our wrapper is the only source of frame skipping; earlier exploratory runs are not comparable and are not reported.
+
+\subsection{Software Framework}
+
+All agents implement a common \texttt{BaseAgent} interface with three hooks called by a single, algorithm-agnostic training loop at every step: \texttt{act(obs)}, \texttt{observe(obs, a, r, obs', terminated, truncated)} and \texttt{update()}. Off-policy DQN stores transitions in its replay buffer and performs a gradient step in \texttt{update()} every 4 steps; on-policy PPO appends to a rollout and only updates when the rollout is full. Algorithms are selected through a registry and a frozen configuration dataclass per algorithm; the DQN extensions are boolean flags on one \texttt{DQNConfig}, so they can be combined freely. All networks share the Nature-DQN convolutional encoder~\cite{mnih2015} (32 $8\times8$/4, 64 $4\times4$/2, 64 $3\times3$/1 filters, 3136 features) with an algorithm-specific head. Termination and truncation are passed separately, so both DQN and PPO bootstrap through time-limit truncations and stop only at true game over. The replay buffer is a pre-allocated ring buffer that stores each state stack plus only the newest frame of the next state (5 instead of 8 frames per transition), verified on every insertion. The components with non-trivial logic (replay reconstruction, sum-tree sampling, PER weights, GAE against a brute-force reference, dueling identity) are covered by unit tests. A uniform-random agent is implemented through the same interface as a baseline.
+
+\subsection{Algorithms and Hyperparameters}
+
+Table~\ref{tab:hparams} lists the hyperparameters. DQN settings follow the Nature configuration~\cite{mnih2015}, scaled down to the budget (smaller buffer, shorter warm-up and $\varepsilon$ schedule); PPO settings follow common Atari defaults~\cite{schulman2017,huang2022}. Because our trainer drives a single environment, a PPO rollout consists of 1024 consecutive steps of one environment instead of the usual 8 parallel environments $\times$ 128 steps, which keeps the update batch size identical. No hyperparameter tuning was performed for any agent; all variants share every setting except the flag that defines them.
+
+\begin{table}[t]
+\centering
+\caption{Hyperparameters (identical for all DQN variants except the variant flags).}
+\label{tab:hparams}
+\small
+\begin{tabular}{llll}
+\toprule
+\multicolumn{2}{l}{\textbf{DQN family}} & \multicolumn{2}{l}{\textbf{PPO}} \\
+\midrule
+Optimiser & Adam, lr $10^{-4}$, $\epsilon$=1.5e-4 & Optimiser & Adam, lr 2.5e-4 $\rightarrow$ 0 (linear) \\
+Discount $\gamma$ & 0.99 & Discount $\gamma$ / GAE $\lambda$ & 0.99 / 0.95 \\
+Replay buffer & 50{,}000 transitions & Rollout length & 1024 steps (1 env) \\
+Batch size & 32 & Epochs / minibatch & 4 / 256 \\
+Warm-up & 5{,}000 steps & Clip $\epsilon$ (policy and value) & 0.1 \\
+Train frequency & every 4 steps & Entropy / value coef. & 0.01 / 0.5 \\
+Target sync & every 1000 updates & Grad-norm clip & 0.5 \\
+$\varepsilon$ schedule & 1.0 $\rightarrow$ 0.05 over 100k steps & Init & orthogonal \\
+Loss / grad clip & Huber / 10 & Eval policy & sample from $\pi$ \\
+PER $\alpha$ / $\beta$ & 0.6 / 0.4 $\rightarrow$ 1.0 & & \\
+Eval policy & $\varepsilon$-greedy, $\varepsilon=0.05$ & & \\
+\midrule
+Parameters & 1.69M (Dueling: 3.30M) & Parameters & 1.69M \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Experimental Protocol}
+
+Each of the seven agents was trained with three seeds (1, 2, 3), giving 21 runs. Seeds control network initialisation, exploration, replay sampling and the environment's sticky-action randomness. Every run used a budget of 200{,}000 agent steps (800{,}000 emulator frames, about 3.7 hours of game time), measured in steps rather than episodes so that all agents receive the same amount of experience.
+
+Every 10{,}000 steps (and at step 0) the agent was evaluated for 5 episodes on a separate environment with its evaluation policy (Table~\ref{tab:hparams}). Evaluation episode $k$ always starts from the same environment seed, so all evaluation rounds and all agents with the same seed face identical starting conditions. Following common practice, we report:
+\begin{itemize}
+  \item \textbf{Final score}: per run, the mean evaluation score over the last three evaluation rounds (180k--200k steps, 15 episodes), then mean $\pm$ standard deviation across seeds.
+  \item \textbf{AUC}: the time-averaged evaluation score over the whole run, a sample-efficiency measure.
+  \item \textbf{Statistical tests} against vanilla DQN: a two-sided Mann--Whitney U test~\cite{mannwhitney1947} on the 45 pooled final evaluation episodes per agent, and Welch's t-test~\cite{welch1947} on the three per-seed final scores. The episode-level test treats episodes as independent although they share a seed, and the seed-level test has very little power with $n=3$; we therefore interpret $p$-values cautiously~\cite{agarwal2021}.
+\end{itemize}
+We also log per-episode training scores and lengths, losses, predicted Q-values and TD errors (DQN), entropy, KL divergence, clip fraction and explained variance (PPO), and wall-clock throughput.
+
+\subsection{Hardware and Software}
+
+All runs were executed on a cloud machine without a GPU: a 4-core Intel Xeon CPU at 2.3\,GHz with 15\,GB of RAM. Four runs were executed in parallel, each restricted to one PyTorch thread. Software: Python 3.13, PyTorch 2.14, Gymnasium 1.3, ALE-py 0.12.1, NumPy 2.5.
+
+%%RESULTS%%
+
+\bibliographystyle{unsrt}
+{\small\bibliography{references}}
+
+%%APPENDIX%%
+
+\end{document}
