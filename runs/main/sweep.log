@@ -10,3 +10,9 @@ A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
 finished random seed=1 in 2.2 min
 A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
 [Powered by Stella]
+finished dqn seed=1 in 48.0 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
+finished per_dqn seed=1 in 47.1 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
