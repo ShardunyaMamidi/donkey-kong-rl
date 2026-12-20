@@ -53,9 +53,14 @@ this tracks the steps to move from table lookups to a neural network.
 
 - [x] **16. Experiment runner** - `experiments.py` runs variant x seed grids
       in parallel, resumable; random-policy baseline included
-- [ ] **17. Main comparison sweep** - 7 variants x 3 seeds x 200k agent steps
-      (800k frames), CPU, `runs/main` -> `results/`
-- [ ] **18. Report** - ~20-page research-paper-style write-up of the above
+- [x] **17. Main comparison sweep** - 7 variants x 3 seeds x 200k agent steps
+      (800k frames), CPU, `runs/main` -> `results/` (~15 CPU-hours). Result:
+      no agent beats random play; PPO = random (160 vs 158), all DQN variants
+      significantly below random (47-76); greedy DQN policies collapse onto a
+      few actions as epsilon decays. Differences between DQN variants are not
+      significant.
+- [x] **18. Report** - `report/main.tex` -> `report/main.pdf` (~10 pages of
+      main text + references + per-run appendix), built with `latexmk -pdf`
 
 ## Ideas not done yet
 

@@ -1,0 +1,15 @@
+{
+  "algo": "ppo",
+  "variant": "ppo",
+  "seed": 3,
+  "total_steps": 200000,
+  "total_frames": 800000,
+  "episodes": 264,
+  "wall_time_s": 1120.090633392334,
+  "eval_time_s": 114.63031387329102,
+  "train_steps_per_s": 198.91386673088107,
+  "num_parameters": 1693875,
+  "device": "cpu",
+  "final_eval_return_raw_mean": 160.0,
+  "final_checkpoint": "runs/main/ppo/seed_3/checkpoints/ppo_final.pt"
+}

@@ -1,0 +1,15 @@
+{
+  "algo": "dqn",
+  "variant": "dueling_dqn",
+  "seed": 3,
+  "total_steps": 200000,
+  "total_frames": 800000,
+  "episodes": 263,
+  "wall_time_s": 3753.9503769874573,
+  "eval_time_s": 139.8487138748169,
+  "train_steps_per_s": 55.33878641027221,
+  "num_parameters": 3300019,
+  "device": "cpu",
+  "final_eval_return_raw_mean": 60.0,
+  "final_checkpoint": "runs/main/dueling_dqn/seed_3/checkpoints/dqn_final.pt"
+}

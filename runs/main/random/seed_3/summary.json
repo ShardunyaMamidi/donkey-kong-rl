@@ -1,0 +1,15 @@
+{
+  "algo": "random",
+  "variant": "random",
+  "seed": 3,
+  "total_steps": 200000,
+  "total_frames": 800000,
+  "episodes": 266,
+  "wall_time_s": 133.2900927066803,
+  "eval_time_s": 42.68919277191162,
+  "train_steps_per_s": 2207.483591708218,
+  "num_parameters": 0,
+  "device": "cpu",
+  "final_eval_return_raw_mean": 160.0,
+  "final_checkpoint": "runs/main/random/seed_3/checkpoints/random_final.pt"
+}

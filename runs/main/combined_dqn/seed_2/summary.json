@@ -1,0 +1,15 @@
+{
+  "algo": "dqn",
+  "variant": "combined_dqn",
+  "seed": 2,
+  "total_steps": 200000,
+  "total_frames": 800000,
+  "episodes": 264,
+  "wall_time_s": 4121.949715852737,
+  "eval_time_s": 141.30547094345093,
+  "train_steps_per_s": 50.24312339787042,
+  "num_parameters": 3300019,
+  "device": "cpu",
+  "final_eval_return_raw_mean": 0.0,
+  "final_checkpoint": "runs/main/combined_dqn/seed_2/checkpoints/dqn_final.pt"
+}

@@ -252,7 +252,7 @@ def fig_final_performance(runs, out, n_final):
         ax.hlines(scores.mean(), i - 0.32, i + 0.32, color=TEXT, lw=2, zorder=5)
         ax.annotate(f"{scores.mean():.0f}", (i + 0.34, scores.mean()), va="center",
                     fontsize=8, color=TEXT)
-    ax.set_xticks(range(len(names)), [LABELS[v] for v in names], rotation=15)
+    ax.set_xticks(range(len(names)), [LABELS[v] for v in names], rotation=20, ha="right", rotation_mode="anchor")
     ax.set_ylabel("Score (raw game points)")
     ax.set_title(f"Final performance: per-seed score (coloured, mean of last {n_final} evals), "
                  "seed mean (bar), pooled eval episodes (grey)", fontsize=9)
