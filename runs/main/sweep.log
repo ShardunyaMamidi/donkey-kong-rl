@@ -16,3 +16,27 @@ A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
 finished per_dqn seed=1 in 47.1 min
 A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
 [Powered by Stella]
+finished double_dqn seed=1 in 53.2 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
+finished random seed=2 in 2.2 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
+finished dueling_dqn seed=1 in 62.6 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
+finished ppo seed=1 in 18.9 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
+finished dqn seed=2 in 48.1 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
+finished double_dqn seed=2 in 53.1 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
+finished combined_dqn seed=1 in 69.0 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
+finished dueling_dqn seed=2 in 63.3 min
+A.L.E: Arcade Learning Environment (version 0.12.1+8a8fafb)
+[Powered by Stella]
