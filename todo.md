@@ -59,7 +59,7 @@ this tracks the steps to move from table lookups to a neural network.
       significantly below random (47-76); greedy DQN policies collapse onto a
       few actions as epsilon decays. Differences between DQN variants are not
       significant.
-- [x] **18. Report** - `report/main.tex` -> `report/main.pdf` (~10 pages of
+- [x] **18. Report** - `report/main.tex` -> `report/main.pdf` (10 pages of
       main text + references + per-run appendix), built with `latexmk -pdf`
 
 ## Ideas not done yet
