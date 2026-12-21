@@ -65,7 +65,16 @@ class FrameStack(gym.ObservationWrapper):
 
 
 class ClipReward(gym.RewardWrapper):
-    # called automatically on the reward returned by env.step()
+    # the unclipped (summed) game score is kept in info["raw_reward"] so the
+    # trainer can log the real Donkey Kong score next to the clipped training
+    # reward
+    def step(self, action):
+        obs, reward, terminated, truncated, info = self.env.step(action)
+        info = dict(info)
+        info["raw_reward"] = float(reward)
+        return obs, self.reward(reward), terminated, truncated, info
+
+    # applied to the reward returned by env.step()
     def reward(self, reward):
         # either -1, 0, 1
-        return np.sign(reward)
+        return float(np.sign(reward))

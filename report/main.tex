@@ -1,0 +1,346 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[sfdefault]{noto}
+\usepackage{amsmath,amssymb}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[hidelinks,colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+
+\captionsetup{font=small,labelfont=small}
+\setlist{itemsep=2pt,topsep=4pt}
+\graphicspath{{../results/figures/}{../results/rollouts/}}
+\setlength{\parskip}{0pt}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}
+\setlength{\textfloatsep}{12pt plus 2pt minus 4pt}
+
+\title{\textbf{Deep Reinforcement Learning for Atari Donkey Kong:\\ A Controlled Comparison of DQN Variants and PPO\\ under a Limited Compute Budget}}
+\author{Shardunya Mamidi\\ \small Student ID: 26WUO106013}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Deep reinforcement learning methods for Atari games are usually evaluated with tens to hundreds of millions of frames on GPU clusters. This report examines how the standard Deep Q-Network (DQN) family and Proximal Policy Optimization (PPO) behave on the Atari game Donkey Kong under a budget a student can afford: 200{,}000 agent steps (800{,}000 frames) per run on a 4-core CPU without a GPU. We built a modular PyTorch framework in which vanilla DQN, Double DQN, Dueling DQN, prioritized experience replay (PER), their combination, PPO and a uniform-random baseline share one preprocessing pipeline, training loop and evaluation protocol, and we trained every agent with three seeds (21 runs, about 15 CPU-hours). During development we found and fixed a silent double frame skip that made the agent act only every 16 frames. The results contradict both hypotheses. No agent outperformed random play: PPO matched it (160 vs.\ 158 points, $p=0.76$), while all five DQN variants scored significantly \emph{below} random (47--76 points, $p<0.001$). The combined Double+Dueling+PER agent was the best DQN variant, but its advantage over vanilla DQN was not statistically significant. Training diagnostics show why: as exploration decays, the greedy DQN policies collapse onto a few actions and lose the occasional barrel jumps that random play achieves, while PPO's policy stays close to uniform. We conclude that, at this budget, Donkey Kong's sparse and timing-critical rewards are beyond the reach of these model-free agents, and that a random baseline is essential to interpret low-budget results.
+
+\medskip
+\noindent\textbf{Keywords:} deep reinforcement learning, DQN, PPO, Atari, Donkey Kong, sample efficiency, reproducibility
+\end{abstract}
+
+\section{Introduction}
+
+Reinforcement learning (RL) studies agents that learn to act by trial and error, maximising a cumulative reward signal~\cite{sutton2018}. Tabular methods such as Q-learning~\cite{watkins1992} store one value per state--action pair and work well on small problems such as the FrozenLake grid world, the starting point of this project. They do not scale to video games, where each state is an image and almost no screen is ever seen twice. Deep Q-Networks (DQN)~\cite{mnih2013,mnih2015} removed this barrier by approximating the action-value function with a convolutional neural network trained from raw pixels, reaching human-level play on many Atari 2600 games through the Arcade Learning Environment (ALE)~\cite{bellemare2013}.
+
+Since then, a large family of improvements has been proposed. Double DQN~\cite{vanhasselt2016} reduces the over-estimation bias of the max operator, the dueling architecture~\cite{wang2016} separates state value from action advantages, and prioritized experience replay (PER)~\cite{schaul2016} replays surprising transitions more often; Rainbow~\cite{hessel2018} shows that these components are complementary at large scale. In parallel, policy-gradient methods, most prominently Proximal Policy Optimization (PPO)~\cite{schulman2017}, have become the default on-policy alternative. These improvements are almost always reported at 10--200 million frames on GPU clusters, and on the standard 57-game suite. Much less is known about how they behave at the scale available to a student with a laptop-class CPU, and on games outside the standard suite.
+
+Donkey Kong is a particularly demanding test case. The player must climb ladders while jumping over rolling barrels; points are awarded mainly for jumping a barrel (100 points) and for reaching the top, so rewards are sparse and depend on precisely timed actions. A single mistimed jump costs a life. Donkey Kong is also not part of the 57-game Atari benchmark used in most papers~\cite{mnih2015,badia2020}, so there are few published reference results.
+
+\subsection{Research Question and Hypothesis}
+
+This study addresses the question: \emph{Under a small, fixed interaction budget and CPU-only compute, do the standard DQN improvements (Double, Dueling, PER) or PPO learn Donkey Kong better than vanilla DQN and a random policy?} We hypothesise that (H1) all learning agents improve over a random policy within the budget, and (H2) the improvements, especially their combination, learn faster than vanilla DQN, as reported at large scale~\cite{hessel2018}.
+
+\subsection{Contributions}
+
+The main contributions of this work are:
+\begin{itemize}
+  \item A modular, tested PyTorch~\cite{paszke2019} framework in which DQN, its variants and PPO share one environment pipeline, one training loop and one evaluation protocol, so differences can be attributed to the algorithm alone.
+  \item The identification and correction of a silent preprocessing error (double frame skipping) that made the agent act only every 16 frames.
+  \item A controlled comparison of seven agents (random, DQN, Double, Dueling, PER, their combination, and PPO) over three seeds each at 200{,}000 agent steps (800{,}000 frames), with learning curves, final scores, training diagnostics, compute cost and statistical tests.
+  \item An honest analysis of what can and cannot be concluded at this scale, following recommendations on reliable evaluation in deep RL~\cite{henderson2018,agarwal2021}.
+\end{itemize}
+
+\section{Background and Related Work}
+
+\subsection{From Tabular Q-learning to Deep Q-Networks}
+
+An RL problem is modelled as a Markov decision process with states $s$, actions $a$, rewards $r$ and discount factor $\gamma\in[0,1)$. The optimal action-value function satisfies the Bellman equation $Q^*(s,a)=\mathbb{E}\left[r+\gamma\max_{a'}Q^*(s',a')\right]$. Tabular Q-learning~\cite{watkins1992} moves a table entry towards this target after every step. DQN~\cite{mnih2015} replaces the table with a network $Q_\theta$ and minimises the temporal-difference (TD) loss
+\begin{equation}
+  \mathcal{L}(\theta)=\mathbb{E}_{(s,a,r,s')\sim\mathcal{D}}\Big[\ell\big(r+\gamma(1-d)\max_{a'}Q_{\bar\theta}(s',a')-Q_\theta(s,a)\big)\Big],
+\end{equation}
+where $\ell$ is the Huber loss, $d$ marks terminal transitions, $\mathcal{D}$ is a replay buffer of past transitions that breaks the correlation between consecutive samples, and $\bar\theta$ are the parameters of a \emph{target network}, a periodically synchronised copy that stabilises the regression target. Exploration uses an $\varepsilon$-greedy policy whose $\varepsilon$ decays during training.
+
+\subsection{Improvements to DQN}
+
+Table~\ref{tab:variants} summarises the three DQN extensions evaluated here.
+
+\textbf{Double DQN}~\cite{vanhasselt2016}: because the same noisy estimates are used to select and to evaluate the maximising action, $\max_{a'}Q$ is biased upwards. Double DQN selects the action with the online network and evaluates it with the target network: $y=r+\gamma Q_{\bar\theta}(s',\arg\max_{a'}Q_\theta(s',a'))$.
+
+\textbf{Dueling networks}~\cite{wang2016} split the head into a state-value stream $V(s)$ and an advantage stream $A(s,a)$, combined as $Q(s,a)=V(s)+A(s,a)-\frac{1}{|\mathcal{A}|}\sum_{a'}A(s,a')$. This lets the network learn how good a state is without learning the effect of every action in it, which helps in games where most actions are irrelevant most of the time.
+
+\textbf{Prioritized experience replay}~\cite{schaul2016} samples transition $i$ with probability $P(i)\propto p_i^\alpha$, where $p_i=|\delta_i|+\epsilon$ is its latest absolute TD error, and corrects the resulting bias with importance-sampling weights $w_i=(N\cdot P(i))^{-\beta}$, with $\beta$ annealed towards 1.
+
+\begin{table}[t]
+\centering
+\caption{The three DQN extensions compared in this study.}
+\label{tab:variants}
+\small
+\begin{tabular}{p{2.3cm}p{4.4cm}p{3.6cm}p{3.6cm}}
+\toprule
+\textbf{Extension} & \textbf{Problem addressed} & \textbf{Change} & \textbf{Extra cost} \\
+\midrule
+Double DQN & Over-estimation of $Q$ by the max operator & Decouple action selection (online) and evaluation (target) & One extra forward pass \\
+Dueling & Inefficient learning of state value & Separate $V$ and $A$ streams & Second 512-unit stream (+95\% parameters) \\
+PER & Uniform replay wastes updates on easy transitions & Sample by TD error, correct with IS weights & Sum-tree bookkeeping \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Policy Optimisation and PPO}
+
+Policy-gradient methods learn a stochastic policy $\pi_\phi(a|s)$ directly. PPO~\cite{schulman2017} collects a rollout with the current policy, estimates advantages $\hat A_t$ with generalised advantage estimation (GAE)~\cite{schulman2016gae}, and then performs several epochs of minibatch updates on the clipped surrogate objective
+\begin{equation}
+  L^{\text{CLIP}}(\phi)=\mathbb{E}_t\Big[\min\big(\rho_t\hat A_t,\ \operatorname{clip}(\rho_t,1-\epsilon,1+\epsilon)\hat A_t\big)\Big],\qquad \rho_t=\frac{\pi_\phi(a_t|s_t)}{\pi_{\phi_\text{old}}(a_t|s_t)},
+\end{equation}
+together with a value-function loss and an entropy bonus. Being on-policy, PPO discards data after each update but is cheap per step and is often the more robust choice; its performance is known to depend on many implementation details~\cite{huang2022}.
+
+\subsection{Evaluation Practice in Atari RL}
+
+Machado et al.~\cite{machado2018} showed that deterministic emulation lets agents memorise action sequences, and recommended \emph{sticky actions} (each frame repeats the previous action with probability 0.25), now the default in ALE v5. Henderson et al.~\cite{henderson2018} and Agarwal et al.~\cite{agarwal2021} showed that results with few seeds are highly variable and that point estimates without uncertainty are misleading. Low-budget Atari benchmarks such as Atari~100k~\cite{kaiser2020} show that most model-free agents remain far from their asymptotic performance after 400k frames, which sets realistic expectations for our 800k-frame budget.
+
+\section{Methodology}
+
+\subsection{Environment and Preprocessing}
+
+We use \texttt{ALE/DonkeyKong-v5} through Gymnasium~\cite{towers2024} with 18 discrete actions, sticky actions ($p=0.25$), and grayscale observations produced by ALE. An episode ends at game over. The observation pipeline (Figure~\ref{fig:preproc}) follows Mnih et al.~\cite{mnih2015}: (1) \emph{frame skip}: each agent action is repeated for 4 emulator frames, the rewards are summed, and the pixel-wise maximum of the last two frames is returned to remove sprite flicker; (2) \emph{reward clipping} of the summed reward to $\{-1,0,+1\}$; (3) resizing from $210\times160$ to $84\times84$ with area interpolation; (4) \emph{frame stacking} of the last 4 frames into a $4\times84\times84$ \texttt{uint8} tensor that conveys motion. Pixel normalisation to $[0,1]$ happens inside the network. Agents are trained on the clipped reward, but all reported \emph{scores} are raw game points, which the clipping wrapper preserves.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{preprocessing.pdf}
+  \caption{Observation pipeline. (a) Raw RGB frame; (b) grayscale frame from ALE; (c) the agent's input: four stacked $84\times84$ frames, each the maximum of the last two of four skipped emulator frames.}
+  \label{fig:preproc}
+\end{figure}
+
+\paragraph{A silent double frame skip.} {\sloppy While preparing the experiments we found that \texttt{ALE/\allowbreak DonkeyKong-v5} already skips 4 frames internally by default. Combined with our own wrapper, the agent therefore acted only every 16 frames (about 0.27\,s of game time), and the anti-flicker maximum compared frames 4 apart rather than consecutive frames. Nothing crashed and training still ran, so the error was only visible by inspecting the environment specification. For a game that depends on timing jumps precisely, this is a large handicap. All experiments in this report disable the internal skip (\texttt{frameskip=1}), so our wrapper is the only source of frame skipping; earlier exploratory runs are not comparable and are not reported.\par}
+
+\subsection{Software Framework}
+
+All agents implement a common \texttt{BaseAgent} interface with three hooks called by a single, algorithm-agnostic training loop at every step: \texttt{act(obs)}, \texttt{observe(obs, a, r, obs', terminated, truncated)} and \texttt{update()}. Off-policy DQN stores transitions in its replay buffer and performs a gradient step in \texttt{update()} every 4 steps; on-policy PPO appends to a rollout and only updates when the rollout is full. Algorithms are selected through a registry and a frozen configuration dataclass per algorithm; the DQN extensions are boolean flags on one \texttt{DQNConfig}, so they can be combined freely. All networks share the Nature-DQN convolutional encoder~\cite{mnih2015} (32 $8\times8$/4, 64 $4\times4$/2, 64 $3\times3$/1 filters, 3136 features) with an algorithm-specific head. Termination and truncation are passed separately, so both DQN and PPO bootstrap through time-limit truncations and stop only at true game over. The replay buffer stores each state stack plus only the newest frame of the next state (5 instead of 8 frames per transition), and the components with non-trivial logic (replay, sum tree, PER weights, GAE, dueling head) are covered by unit tests. A uniform-random agent is implemented through the same interface as a baseline.
+
+\subsection{Algorithms and Hyperparameters}
+
+Table~\ref{tab:hparams} lists the hyperparameters. DQN settings follow the Nature configuration~\cite{mnih2015}, scaled down to the budget (smaller buffer, shorter warm-up and $\varepsilon$ schedule); PPO settings follow common Atari defaults~\cite{schulman2017,huang2022}. Because our trainer drives a single environment, a PPO rollout consists of 1024 consecutive steps of one environment instead of the usual 8 parallel environments $\times$ 128 steps, which keeps the update batch size identical. No hyperparameter tuning was performed for any agent; all variants share every setting except the flag that defines them.
+
+\begin{table}[t]
+\centering
+\caption{Hyperparameters (identical for all DQN variants except the variant flags).}
+\label{tab:hparams}
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llll}
+\toprule
+\multicolumn{2}{l}{\textbf{DQN family}} & \multicolumn{2}{l}{\textbf{PPO}} \\
+\midrule
+Optimiser & Adam, lr $10^{-4}$, $\epsilon$=1.5e-4 & Optimiser & Adam, lr 2.5e-4 $\rightarrow$ 0 (linear) \\
+Discount $\gamma$ & 0.99 & Discount $\gamma$ / GAE $\lambda$ & 0.99 / 0.95 \\
+Replay buffer & 50{,}000 transitions & Rollout length & 1024 steps (1 env) \\
+Batch size & 32 & Epochs / minibatch & 4 / 256 \\
+Warm-up & 5{,}000 steps & Clip $\epsilon$ (policy and value) & 0.1 \\
+Train frequency & every 4 steps & Entropy / value coef. & 0.01 / 0.5 \\
+Target sync & every 1000 updates & Grad-norm clip & 0.5 \\
+$\varepsilon$ schedule & 1.0 $\rightarrow$ 0.05 over 100k steps & Init & orthogonal \\
+Loss / grad clip & Huber / 10 & Eval policy & sample from $\pi$ \\
+PER $\alpha$ / $\beta$ & 0.6 / 0.4 $\rightarrow$ 1.0 & & \\
+Eval policy & $\varepsilon$-greedy, $\varepsilon=0.05$ & & \\
+\midrule
+Parameters & 1.69M (Dueling: 3.30M) & Parameters & 1.69M \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Experimental Protocol}
+
+Each of the seven agents was trained with three seeds (1, 2, 3), giving 21 runs. Seeds control network initialisation, exploration, replay sampling and the environment's sticky-action randomness. Every run used a budget of 200{,}000 agent steps (800{,}000 emulator frames, about 3.7 hours of game time), measured in steps rather than episodes so that all agents receive the same amount of experience.
+
+Every 10{,}000 steps (and at step 0) the agent was evaluated for 5 episodes on a separate environment with its evaluation policy (Table~\ref{tab:hparams}). Evaluation episode $k$ always starts from the same environment seed, so all evaluation rounds and all agents with the same seed face identical starting conditions. Following common practice, we report:
+\begin{itemize}
+  \item \textbf{Final score}: per run, the mean evaluation score over the last three evaluation rounds (180k--200k steps, 15 episodes), then mean $\pm$ standard deviation across seeds.
+  \item \textbf{AUC}: the time-averaged evaluation score over the whole run, a sample-efficiency measure.
+  \item \textbf{Statistical tests} against vanilla DQN: a two-sided Mann--Whitney U test~\cite{mannwhitney1947} on the 45 pooled final evaluation episodes per agent, and Welch's t-test~\cite{welch1947} on the three per-seed final scores. The episode-level test treats episodes as independent although they share a seed, and the seed-level test has very little power with $n=3$; we therefore interpret $p$-values cautiously~\cite{agarwal2021}.
+\end{itemize}
+We also log per-episode training scores and lengths, losses, predicted Q-values and TD errors (DQN), entropy, KL divergence, clip fraction and explained variance (PPO), and wall-clock throughput.
+
+\subsection{Hardware and Software}
+
+All runs were executed on a cloud machine without a GPU: a 4-core Intel Xeon CPU at 2.3\,GHz with 15\,GB of RAM. Four runs were executed in parallel, each restricted to one PyTorch thread. Software: Python 3.13, PyTorch 2.14, Gymnasium 1.3, ALE-py 0.12.1, NumPy 2.5.
+
+\section{Results}
+
+All 21 runs completed without errors; per-run numbers are given in Appendix~\ref{app:runs}.
+
+\subsection{Learning Curves}
+
+Figure~\ref{fig:eval}a shows the evaluation score of each agent over training. PPO starts at the level of random play, dips to around 70--130 points between 50k and 160k steps, and returns to the random level (about 150--180 points) by the end. The five DQN variants start low and stay low: their seed-averaged evaluation score fluctuates between 0 and 150 points throughout and never reaches the random baseline for more than a single evaluation round. The seed bands overlap almost everywhere; with five episodes per round and scores in multiples of 100, each round is a coarse measurement.
+
+\begin{figure}[t]
+  \centering
+  \begin{minipage}[t]{0.495\linewidth}\centering
+  \includegraphics[width=\linewidth]{eval_curves.pdf}\\{\small (a) Evaluation episodes}
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.495\linewidth}\centering
+  \includegraphics[width=\linewidth]{train_curves.pdf}\\{\small (b) Training episodes}
+  \end{minipage}
+  \caption{Learning curves (mean $\pm$ 1 SD across 3 seeds). (a) Evaluation score, 5 episodes per round; the dashed line is the final score of the random agent, which no learning agent rises clearly above. (b) Score of training episodes (20-episode rolling mean): DQN variants follow random play while $\varepsilon$ is high and drop below it as $\varepsilon$ decays over the first 100k steps.}
+  \label{fig:eval}
+\end{figure}
+
+The training episodes (Figure~\ref{fig:eval}b) reveal a clearer pattern. During the first 50k steps all DQN variants score 120--150 points per episode, the same as random play, because $\varepsilon$ is still close to 1 and they \emph{are} mostly acting randomly. As $\varepsilon$ decays towards 0.05 (reached at 100k steps), their scores fall steadily to 30--60 points, i.e.\ the more the agents follow their learned Q-functions, the worse they play. After 100k steps the Double, PER and combined variants recover slightly, to about 90--100 points, while vanilla DQN and Dueling DQN stay near 50. PPO, whose exploration comes from its stochastic policy rather than a schedule, stays at or slightly above the random level for the whole run.
+
+Episode lengths do not differ between agents: every agent, including random, loses all its lives after roughly 715--810 agent steps (Table~\ref{tab:appendix}), so the agents differ only in how many points they collect, not in how long they survive.
+
+\subsection{Final Performance}
+
+Table~\ref{tab:results} and Figure~\ref{fig:final} summarise the final scores (mean of the last three evaluation rounds). PPO (160 $\pm$ 20) and random play (158 $\pm$ 14) are indistinguishable (Mann--Whitney $p=0.76$). All DQN variants score far lower, between 47 and 76 points, which is 52--70\% below random play; each of these differences is significant at the episode level ($p<0.001$). Most of their evaluation episodes end with zero points (40--69\%, compared with 20\% for random play and 9\% for PPO), so their median episode score is 0 for all variants except the combined agent.
+
+Among the DQN variants the order is Double+Dueling+PER (76) $>$ PER (67) $>$ DQN (58) $>$ Double (53) $>$ Dueling (47), and the area under the learning curve (AUC) ranks the combined, Double and PER agents above vanilla DQN. However, none of the differences from vanilla DQN is statistically significant, neither at the episode level (smallest $p=0.17$) nor at the seed level (smallest $p=0.65$). The spread between seeds of the same variant (e.g.\ 13--113 for DQN) is larger than the spread between variant means, so the ranking is not reliable with three seeds.
+
+\begin{table}[t]
+\centering
+\caption{Final performance after 200k agent steps (3 seeds each). Final score: per-seed mean of the last 3 evaluation rounds, then mean $\pm$ SD across seeds. Zero: share of the 45 final evaluation episodes scoring 0 points. AUC: time-averaged evaluation score. $p$-values: two-sided Mann--Whitney U on the 45 pooled final episodes; Welch's $t$ on the 3 per-seed scores.}
+\label{tab:results}
+\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+\textbf{Agent} & \textbf{Final score} & \textbf{Zero} & \textbf{AUC} & \textbf{vs.\ random} & \textbf{$p$ vs.\ random} & \textbf{$p$ vs.\ DQN} & \textbf{$p$ vs.\ DQN} \\
+ & & & & & (MWU) & (MWU) & (Welch) \\
+\midrule
+Random             & 158 $\pm$ 14 & 20\% & 138 & --       & --      & $<$0.001 & 0.068 \\
+DQN                &  58 $\pm$ 51 & 53\% &  36 & $-$63\%  & $<$0.001 & --      & --    \\
+Double DQN         &  53 $\pm$ 29 & 62\% &  64 & $-$66\%  & $<$0.001 & 0.56    & 0.90  \\
+Dueling DQN        &  47 $\pm$ 31 & 69\% &  46 & $-$70\%  & $<$0.001 & 0.28    & 0.77  \\
+PER DQN            &  67 $\pm$ 13 & 56\% &  54 & $-$58\%  & $<$0.001 & 0.93    & 0.79  \\
+Double+Dueling+PER &  76 $\pm$ 37 & 40\% &  68 & $-$52\%  & $<$0.001 & 0.17    & 0.65  \\
+PPO                & \textbf{160 $\pm$ 20} & \textbf{9\%} & 131 & +1\% & 0.76 & $<$0.001 & 0.059 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.64\linewidth]{final_performance.pdf}
+  \caption{Final scores. Grey dots: the 45 pooled final evaluation episodes per agent; coloured dots: per-seed final scores; black bars: mean across seeds. Scores are multiples of 100 because each jumped barrel is worth 100 points.}
+  \label{fig:final}
+\end{figure}
+
+\subsection{Training Diagnostics}
+
+Figure~\ref{fig:dqndiag} shows the internal state of the DQN learners. The Huber loss falls over training for all variants, so the networks are fitting their targets. The predicted Q-values differ strongly. Vanilla DQN and PER DQN predict mean Q-values of 0.5--0.65 after 200k steps, whereas Double DQN predicts about 0.05, an order of magnitude less, with Dueling and the combined agent in between. In our runs the agents collect on average less than one clipped reward per evaluation episode of about 750 steps, so discounted returns from a typical state are small, and the high values of vanilla and PER DQN are consistent with the over-estimation that Double DQN was designed to remove~\cite{vanhasselt2016}. The two PER variants show TD errors 6--8 times larger than uniform replay; this is expected, because PER deliberately samples the transitions with the largest errors.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\linewidth]{dqn_diagnostics.pdf}
+  \caption{DQN training diagnostics (mean $\pm$ 1 SD across seeds): loss, mean predicted Q-value of the chosen actions, and mean absolute TD error of the sampled batches.}
+  \label{fig:dqndiag}
+\end{figure}
+
+PPO's diagnostics (Figure~\ref{fig:ppodiag}) show a healthy but slow learner. The value function improves steadily (explained variance rises from 0 to about 0.5), and the KL divergence and clip fraction stay small, so updates are stable. The policy entropy, however, falls only from 2.89 nats, the maximum for 18 actions, to about 2.7 nats. In other words, after 200k steps PPO's policy is still close to uniform. Its updates also shrink to almost nothing towards the end, because the learning rate is annealed linearly to zero over the run.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.6\linewidth]{ppo_diagnostics.pdf}
+  \caption{PPO training diagnostics (thin lines: seeds; thick line: mean). The entropy stays close to that of a uniform policy over 18 actions (dashed).}
+  \label{fig:ppodiag}
+\end{figure}
+
+\subsection{Agent Behaviour}
+
+To understand why the DQN agents score less than random play, we recorded the actions chosen by the final checkpoint of every run over evaluation episodes (Figure~\ref{fig:actions}). Random play and PPO spread their actions almost evenly over all 18 actions. The DQN policies are strongly concentrated: vanilla DQN chooses LEFTFIRE in 36\% and UPFIRE in 21\% of steps, Double DQN UPFIRE in 33\% and UPRIGHTFIRE in 22\%, and Dueling DQN UPLEFT in 21\%. A policy that mostly moves in one direction and presses fire at the wrong moments rarely positions Mario to jump a barrel, whereas random play jumps (FIRE) in about half of all steps and in a mix of directions, and so clears a barrel now and then by chance. Figure~\ref{fig:rollout} shows frames from recorded evaluation episodes of the final PPO and combined DQN agents: in both, Mario stays on the bottom girder near the starting point and collects points only by jumping barrels there, as random play does; neither recorded agent reached the second girder.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.64\linewidth]{action_distribution.pdf}
+  \caption{Share of each action chosen by the final evaluation policies (three seeds pooled). The DQN variants concentrate on a few actions; PPO stays close to random play.}
+  \label{fig:actions}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.72\linewidth]{ppo_seed_1_ppo_final_strip.png}\\[2pt]
+  \includegraphics[width=0.72\linewidth]{combined_dqn_seed_1_dqn_final_strip.png}
+  \caption{Frames from evaluation episodes of the final PPO agent (top; seed 1, 300 points) and the final Double+Dueling+PER agent (bottom; seed 1, 100 points). In both, Mario stays on the bottom girder. The number at the top of the screen is the game's bonus timer, not the score.}
+  \label{fig:rollout}
+\end{figure}
+
+\subsection{Compute Cost}
+
+The sweep took about 15 CPU-hours (about 4 hours wall-clock with 4 parallel runs). On one thread a DQN run took 48 minutes (72 steps/s), the Dueling variants 63--69 minutes because of their larger network, and PER about the same as uniform replay. PPO was 2.7 times faster (196 steps/s, 19 minutes), so at this scale it was both the cheapest and the best learning agent.
+
+\section{Discussion}
+
+\paragraph{Hypotheses.} Both hypotheses are rejected. H1 predicted that every learning agent would improve over random play within the budget; instead, PPO only matched random play and all DQN variants were significantly worse. H2 predicted that the DQN improvements, especially their combination, would learn faster than vanilla DQN. The combined agent did have the highest final score and AUC of the DQN family, and the Double and PER variants also had a higher AUC than vanilla DQN, which is the direction reported by Rainbow~\cite{hessel2018}, but the differences were small compared with seed-to-seed variation and none was statistically significant.
+
+\paragraph{Why are the DQN agents worse than random?} The training curves (Figure~\ref{fig:eval}b) show that the scores of the DQN agents fall exactly while $\varepsilon$ decays, so the cause is the learned greedy policy rather than a failure of training. In Donkey Kong a reward arrives only when a jump is timed correctly relative to an approaching barrel. Over 800k frames a random policy collects only one or two such rewards per episode, which after clipping become one or two $+1$s among about 750 zeros. From so little signal the Q-network cannot learn which action is good in which situation; it learns small, noisy value differences that happen to favour a few actions, and the greedy policy then commits to them (Figure~\ref{fig:actions}). Such a policy loses the action diversity that makes random play occasionally successful. This is an exploration problem, not a function-approximation problem: once $\varepsilon$ is low, the agent no longer generates the rare rewarding transitions it would need to correct itself. PPO avoids the collapse because its entropy bonus and slow updates keep its policy almost uniform, but for the same reason it does not move far beyond random play either.
+
+\paragraph{Relation to prior work.} The result is consistent with the large-scale literature. Donkey Kong was not among the games of the Nature DQN evaluation~\cite{mnih2015}, but games with sparse rewards that require precise sequences of actions, such as Montezuma's Revenge and Pitfall, are exactly those on which DQN-family agents long remained close to random-level scores~\cite{badia2020}. In the low-budget Atari~100k setting (400k frames), model-free agents also fall well short of their asymptotic scores on most games~\cite{kaiser2020}. Our results suggest that Donkey Kong belongs to the hard-exploration group, at least at this scale, while the lower Q-estimates of Double DQN (Figure~\ref{fig:dqndiag}) confirm that the implementation reduces over-estimation as expected~\cite{vanhasselt2016}.
+
+\paragraph{Methodological lessons.} Three lessons go beyond this particular game. First, a random baseline is indispensable: without it, the DQN learning curves of Figure~\ref{fig:eval}a, which do move up and down over training, could easily have been read as slow learning. Second, the seed-to-seed variation within one variant was larger than the differences between variants, so conclusions from a single seed, which are common in student projects, would have produced an essentially arbitrary ranking~\cite{henderson2018,agarwal2021}. Third, the double-frame-skip error shows that preprocessing bugs can be silent; visualising what the agent actually sees (Figure~\ref{fig:preproc}) is a cheap safeguard.
+
+\section{Limitations and Future Work}
+
+The study has several limitations. The budget of 800k frames is 1--2\% of what is usually reported for these algorithms, so our results describe the early phase of learning and do not show what the agents would reach with more data. Only three seeds and five evaluation episodes per round were used, which limits statistical power; the episode-level tests also treat episodes from the same seed as independent. No hyperparameters were tuned, and settings designed for 50M frames (e.g.\ a 100k-step $\varepsilon$ schedule) may be poorly suited to a 200k-step run. PPO used a single environment instead of the usual eight parallel environments, which reduces the diversity of each rollout.
+
+The most promising next step is better exploration: intrinsic-motivation or count-based bonuses target exactly the sparse-reward problem identified here, and \emph{episodic life} signals (treating a lost life as terminal) give a denser signal about danger. Longer GPU runs would show whether the DQN agents eventually learn to jump barrels, and a Rainbow-style agent with multi-step returns and noisy networks~\cite{hessel2018} would propagate sparse rewards faster.
+
+\section{Conclusion}
+
+We compared vanilla DQN, three of its standard extensions, their combination, PPO and random play on Atari Donkey Kong under a CPU-only budget of 200{,}000 agent steps per run, with three seeds per agent and a shared, tested framework. Contrary to our hypotheses, no learning agent outperformed random play: PPO matched it with a nearly uniform policy, while every DQN variant fell significantly below it as its greedy policy collapsed onto a few actions. The DQN extensions behaved as designed internally, but their effect on the score was indistinguishable from seed noise. At a student-sized budget, Donkey Kong is a hard-exploration problem for standard model-free agents, and honest baselines, several seeds and careful checks of the preprocessing pipeline are essential for drawing any conclusions at this scale.
+
+\bibliographystyle{unsrt}
+{\footnotesize\setlength{\itemsep}{0pt}\bibliography{references}}
+
+\clearpage
+\appendix
+\section{Per-Run Results}
+\label{app:runs}
+
+Table~\ref{tab:appendix} lists every run of the sweep. All logs (per-episode training CSV, evaluation CSVs, configuration and summary JSON) are included in the project repository under \texttt{runs/main/}, and every figure and table in this report can be regenerated from them with \texttt{plot\_results.py}.
+
+\begin{table}[!h]
+\centering
+\caption{Per-run results. Final: mean of the last 3 evaluation rounds; Best: best single evaluation round; Mean eval: mean over all 21 evaluation rounds; Episodes: training episodes completed in 200k steps; Length: mean training episode length (agent steps); Time: wall-clock minutes on one CPU thread.}
+\label{tab:appendix}
+\footnotesize\setlength{\tabcolsep}{5pt}\renewcommand{\arraystretch}{0.92}
+\begin{tabular}{lrrrrrrr}
+\toprule
+\textbf{Agent} & \textbf{Seed} & \textbf{Final} & \textbf{Best} & \textbf{Mean eval} & \textbf{Episodes} & \textbf{Length} & \textbf{Time} \\
+\midrule
+Random & 1 & 153 & 240 & 134 & 265 & 754 & 2 \\
+ & 2 & 147 & 240 & 143 & 261 & 765 & 2 \\
+ & 3 & 173 & 240 & 139 & 266 & 750 & 2 \\
+\midrule
+DQN & 1 & 47 & 180 & 36 & 265 & 753 & 48 \\
+ & 2 & 13 & 180 & 29 & 263 & 760 & 48 \\
+ & 3 & 113 & 140 & 46 & 266 & 750 & 49 \\
+\midrule
+Double DQN & 1 & 40 & 180 & 57 & 262 & 761 & 53 \\
+ & 2 & 33 & 220 & 60 & 255 & 782 & 53 \\
+ & 3 & 87 & 220 & 72 & 259 & 772 & 52 \\
+\midrule
+Dueling DQN & 1 & 40 & 280 & 49 & 265 & 754 & 63 \\
+ & 2 & 80 & 300 & 53 & 260 & 768 & 63 \\
+ & 3 & 20 & 180 & 35 & 263 & 759 & 63 \\
+\midrule
+PER DQN & 1 & 67 & 120 & 44 & 261 & 765 & 47 \\
+ & 2 & 53 & 140 & 54 & 263 & 758 & 45 \\
+ & 3 & 80 & 240 & 65 & 261 & 765 & 46 \\
+\midrule
+Double+Dueling+PER & 1 & 93 & 180 & 69 & 260 & 768 & 69 \\
+ & 2 & 33 & 200 & 73 & 264 & 756 & 69 \\
+ & 3 & 100 & 240 & 58 & 258 & 774 & 68 \\
+\midrule
+PPO & 1 & 160 & 260 & 144 & 255 & 781 & 19 \\
+ & 2 & 180 & 240 & 145 & 265 & 755 & 19 \\
+ & 3 & 140 & 180 & 109 & 264 & 755 & 19 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}

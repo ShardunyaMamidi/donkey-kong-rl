@@ -11,3 +11,18 @@ wheels/
 
 # Model checkpoints
 checkpoints/
+
+# experiment outputs: keep the small CSV/JSON logs, not the weights
+runs/**/checkpoints/
+runs/smoke/
+runs/**/stdout.log
+
+# LaTeX build files
+report/*.aux
+report/*.bbl
+report/*.blg
+report/*.log
+report/*.out
+report/*.fdb_latexmk
+report/*.fls
+report/*.synctex.gz
